@@ -299,6 +299,7 @@ def _phase_worker():
     """백그라운드: 활성 세션마다 단계 판별해 캐시. gh 호출이 느려 별도 스레드."""
     while True:
         try:
+            prune_closed_sessions()        # 닫힌 cmux 탭 세션 정리
             state = read_state()
             # 1) 알려진 repo 들의 worktree 재스캔 (새 워크트리 자동 등록 + 살아있게 유지)
             seen = set()
@@ -800,6 +801,35 @@ def start_todo(t):
     return True, wt
 
 
+def live_workspace_ids():
+    """현재 cmux 에 존재하는 워크스페이스 UUID 집합. 못 구하면 None(=판단 보류)."""
+    if not os.path.exists(CMUX_BIN):
+        return None
+    try:
+        r = _cmux(["--id-format", "uuids", "list-workspaces"])
+    except Exception:
+        return None
+    if r.returncode != 0:
+        return None
+    ids = set(re.findall(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
+                         r"[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}", r.stdout or ""))
+    return ids or None
+
+
+def prune_closed_sessions():
+    """cmux 탭이 닫힌(워크스페이스 사라진) 라이브 세션을 state 에서 제거."""
+    valid = live_workspace_ids()
+    if not valid:
+        return
+
+    def mut(state):
+        for sid in [k for k, e in state.items()
+                    if e.get("source") != "scan" and e.get("cmux_workspace")
+                    and e["cmux_workspace"] not in valid]:
+            state.pop(sid, None)
+    update(mut)
+
+
 def focus_workspace(ws):
     """cmux 해당 워크스페이스로 전환 + cmux 앱을 앞으로."""
     if not ws:
@@ -816,6 +846,8 @@ def focus_workspace(ws):
         if "Broken pipe" in err or "socket" in err:
             return False, ("cmux 소켓 인가 실패 — 뷰어가 cmux 트리 밖에서 실행 중입니다.\n"
                            "`fleet up` 으로 cmux 안에서 다시 띄워주세요.")
+        if "not_found" in err or "not found" in err:
+            return False, "이 작업의 cmux 탭이 이미 닫혀 있습니다."
         return False, err[:120]
     return True, ws
 
