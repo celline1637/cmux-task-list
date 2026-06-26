@@ -792,8 +792,9 @@ def start_todo(t):
         r = _cmux(launch)
         if r.returncode != 0:
             return False, "cmux 실패: " + (r.stderr or "").strip()[:120]
-        out = (r.stdout or "").strip().splitlines()
-        ws_ref = out[-1].strip() if out else None
+        # 출력은 "OK workspace:30" 형태 → 마지막 토큰(핸들)만 추출
+        lines = [ln for ln in (r.stdout or "").splitlines() if ln.strip()]
+        ws_ref = lines[-1].split()[-1] if lines else None
 
     update_todo(t["id"], status="started", worktree=wt, cmux_workspace=ws_ref)
     return True, wt
@@ -976,10 +977,27 @@ def cmd_view():
     bodywrap.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
     canvas.bind("<Configure>", lambda e: canvas.itemconfig(win, width=e.width))
 
+    def _vert_delta(e):
+        d = getattr(e, "delta", 0) or 0
+        # TouchpadScroll(type 39): delta = (dy<<16)|dx, 각 16비트 signed. 세로는 상위 16비트.
+        if getattr(e, "type", None) and str(e.type) == "39":
+            dy = (d >> 16) & 0xFFFF
+            if dy >= 0x8000:
+                dy -= 0x10000
+            return dy
+        return d                      # 일반 MouseWheel: 그대로 signed
+
     def on_wheel(e):
-        # macOS 트랙패드 delta 는 작은 실수 → int() 가 0 으로 깎임. 부호 기반으로.
-        canvas.yview_scroll(-1 if e.delta > 0 else 1, "units")
-    canvas.bind_all("<MouseWheel>", on_wheel)
+        dy = _vert_delta(e)
+        if dy:
+            canvas.yview_scroll(1 if dy > 0 else -1, "units")
+        return "break"
+    # Tk 9.0/macOS: 일반 마우스 휠은 <MouseWheel>, 트랙패드는 <TouchpadScroll>(type 39)
+    for seq in ("<MouseWheel>", "<TouchpadScroll>", "<Shift-MouseWheel>"):
+        try:
+            canvas.bind_all(seq, on_wheel)
+        except Exception as ex:
+            _dbg(f"[wheel] bind {seq} 실패: {ex}")
     canvas.bind_all("<Button-4>", lambda e: canvas.yview_scroll(-1, "units"))
     canvas.bind_all("<Button-5>", lambda e: canvas.yview_scroll(1, "units"))
 
@@ -1144,15 +1162,22 @@ def cmd_view():
 
     last_sig = {"v": None}
 
-    def force():
+    def rebuild_keep_scroll():
+        # 다시 그려도 스크롤 위치 보존 (작업 중 카드가 자주 갱신돼 0 으로 튀는 것 방지)
+        frac = canvas.yview()[0]
         build()
+        canvas.update_idletasks()
+        canvas.yview_moveto(frac)
+
+    def force():
+        rebuild_keep_scroll()
         last_sig["v"] = snapshot()
 
     def poll():
         sig = snapshot()
         if sig != last_sig["v"]:
             last_sig["v"] = sig
-            build()
+            rebuild_keep_scroll()
         else:
             now = time.time()                # 변화 없으면 시간 텍스트만 제자리 갱신
             for w, ts in time_labels:
