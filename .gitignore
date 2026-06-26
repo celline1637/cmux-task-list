@@ -1,0 +1,8 @@
+# 런타임 데이터 (사용자별, 공유 안 함)
+state.json
+state.lock
+todos.json
+todos.lock
+dismissed.json
+__pycache__/
+*.pyc

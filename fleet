@@ -1,0 +1,10 @@
+#!/bin/sh
+# 나뭐하고있더라,, 런처 — 자기 위치 기준 + tkinter 가능한 python3 자동탐지
+DIR=$(cd "$(dirname "$0")" && pwd)
+for PY in python3 /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do
+  if command -v "$PY" >/dev/null 2>&1 && "$PY" -c "import tkinter" >/dev/null 2>&1; then
+    exec "$PY" "$DIR/fleet.py" "${@:-view}"
+  fi
+done
+# tkinter 없는 경우(hook/list 등 GUI 불필요 명령은 동작) — 첫 python3 로 실행
+exec python3 "$DIR/fleet.py" "${@:-view}"
